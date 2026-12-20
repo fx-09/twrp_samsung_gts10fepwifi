@@ -1,0 +1,36 @@
+diff --git a/gui2/shell/splash.cpp b/gui2/shell/splash.cpp
+index d10b27b..86fe2c5 100644
+--- a/gui2/shell/splash.cpp
++++ b/gui2/shell/splash.cpp
+@@ -78,8 +78,12 @@ void spin_arrow(lv_anim_t*) {
+ 
+ // Letters pop in one after another, then the arcs, the arrow and the credit.
+ void create_logo(lv_obj_t* root, const gui2_core::ui_metrics& metrics) {
+-  const int width = metrics.width * 78 / 100;
+-  logo_scale = width * 1000 / kGui2SplashWidth;
++  const int max_width = metrics.width * 78 / 100;
++  const int max_height = metrics.height * 36 / 100;
++  const int scale_w = max_width * 1000 / kGui2SplashWidth;
++  const int scale_h = max_height * 1000 / kGui2SplashHeight;
++  logo_scale = std::max(1, std::min(scale_w, scale_h));
++  const int width = kGui2SplashWidth * logo_scale / 1000;
+   const int height = kGui2SplashHeight * logo_scale / 1000;
+ 
+   lv_obj_t* logo = lv_obj_create(root);
+@@ -161,7 +165,7 @@ splash_view create_splash(const splash_options& options) {
+ 
+   view.status = create_label(view.details, options.text_font, kStatusText, "");
+ 
+-  view.track_width = std::max(1, metrics.width * 36 / 100);
++  view.track_width = std::max(1, std::min(metrics.width * 36 / 100, metrics.height * 40 / 100));
+   const int bar_height = std::max(4, gui2_core::ui_px(10));
+   lv_obj_t* track = lv_obj_create(view.details);
+   lv_obj_set_size(track, view.track_width, bar_height);
+@@ -220,6 +224,7 @@ void update_splash(splash_view* view, const char* text, float fraction) {
+ 
+ void dismiss_splash(splash_view* view) {
+   if (view == nullptr || view->root == nullptr) return;
++  lv_obj_set_clickable(view->root, false);
+   lv_obj_fade_out(view->root, kFadeMs, 0);
+   lv_obj_delete_delayed(view->root, kFadeMs + 20);
+   arrow = nullptr;

@@ -1,0 +1,154 @@
+import /init.recovery.samsung.rc
+
+on early-init
+    mkdir /mnt/vendor/efs 0771 radio system
+    mkdir /mnt/vendor/cpefs 0771 radio system
+    mkdir /mnt/vendor/persist 0771 system system
+    mkdir /efs 0771 radio system
+    mkdir /sec_efs 0771 radio system
+
+on init
+    write /proc/sys/kernel/hung_task_timeout_secs 0
+    start watchdogd
+    setprop service.adb.root 1
+    setprop twrp.drm.direct_scanout false
+    setprop twrp.drm.fast_mode true
+    setprop ro.minui.default_rotation ROTATION_RIGHT
+    setprop persist.twrp.rotation 90
+    setprop ro.twrp.touch.rotation 0
+    start vendor.boot-default
+
+on fs
+    wait /dev/block/platform/17100000.ufs
+    symlink /dev/block/platform/17100000.ufs /dev/block/bootdevice
+    wait /dev/block/by-name/efs 2
+    mount ext4 /dev/block/by-name/efs /mnt/vendor/efs nosuid nodev noatime noauto_da_alloc,discard,journal_checksum,data=ordered,errors=continue
+    wait /dev/block/by-name/sec_efs 2
+    mount ext4 /dev/block/by-name/sec_efs /efs nosuid nodev noatime noauto_da_alloc,discard,journal_checksum,data=ordered,errors=continue
+    mkdir /mnt/vendor/efs/tee 0700 system system
+    mkdir /mnt/vendor/efs/DAK 0775 system system
+    mkdir /mnt/vendor/persist/weaver 0700 system system
+    chown system system /mnt/vendor/efs/DAK/gakkeybox
+    chmod 0644 /mnt/vendor/efs/DAK/gakkeybox
+    mkdir /dev/socket/iwt 0770 system system
+    mkdir /dev/socket/iwt/ca 0770 system system
+    mkdir /dev/socket/vaultkeeper 0770 system system
+    mkdir /data/vendor/keymaster 0775 system system
+    mkdir /data/vendor/gatekeeper 0770 system system
+    mkdir /data/vendor/weaver 0700 system system
+    mkdir /tmp/misc/keystore 0700 root root
+    chown system system /dev/k250a
+    chmod 0660 /dev/k250a
+    start tz_service
+    start tzts_service
+    start vaultkeeperd
+    start vaultkeeper_aidl
+    start hermesd
+    start vendor.keymint-default
+    start vendor.gatekeeper-default
+
+on late-init
+    setprop sys.usb.controller 13200000.dwc3
+    setprop sys.usb.configfs 1
+
+on boot
+    write /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor performance
+    write /sys/devices/system/cpu/cpu4/cpufreq/scaling_governor performance
+    write /sys/devices/system/cpu/cpu7/cpufreq/scaling_governor performance
+    write /sys/class/devfreq/17000060.devfreq_disp/min_freq 666000
+    write /sys/class/devfreq/17000010.devfreq_mif/min_freq 1539000
+    write /sys/class/devfreq/17000020.devfreq_int/min_freq 400000
+
+on property:twrp.decrypt.done=true
+    stop tz_service
+    stop tzts_service
+    stop vaultkeeperd
+    stop vaultkeeper_aidl
+    stop hermesd
+    stop vendor.keymint-default
+    stop vendor.gatekeeper-default
+    umount /mnt/vendor/efs
+    umount /efs
+
+on property:twrp.all.users.decrypted=true
+    stop tz_service
+    stop tzts_service
+    stop vaultkeeperd
+    stop vaultkeeper_aidl
+    stop hermesd
+    stop vendor.keymint-default
+    stop vendor.gatekeeper-default
+    umount /mnt/vendor/efs
+    umount /efs
+
+on property:ro.crypto.state=unsupported
+    stop tz_service
+    stop tzts_service
+    stop vaultkeeperd
+    stop vaultkeeper_aidl
+    stop hermesd
+    stop vendor.keymint-default
+    stop vendor.gatekeeper-default
+
+# Set watchdog timer to 30 seconds and feed it every 10 seconds
+service watchdogd /system/bin/watchdogd 10 20
+    class core
+    user root
+    oneshot
+    seclabel u:r:recovery:s0
+
+service tz_service /vendor/bin/tzdaemon
+    class core
+    user system
+    group system readproc
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service tzts_service /vendor/bin/tzts_daemon
+    class core
+    user system
+    group system
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service vaultkeeperd /vendor/bin/vaultkeeperd
+    class core
+    user system
+    group system
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service vaultkeeper_aidl /vendor/bin/vendor.samsung.hardware.security.vaultkeeper-service
+    class early_hal
+    user system
+    group system
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service hermesd /vendor/bin/hermesd /data/vendor/gatekeeper
+    class hal
+    user system
+    group system 5678
+    socket hermes_secnvm stream 660 system system
+    capabilities WAKE_ALARM
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.keymint-default /vendor/bin/hw/android.hardware.security.keymint-service
+    user system
+    group system drmrpc
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0
+
+service vendor.gatekeeper-default /vendor/bin/hw/android.hardware.gatekeeper-service
+    user system
+    group system 5678
+    setenv LD_LIBRARY_PATH /system/lib64:/vendor/lib64:/vendor/lib:/system/lib:/sbin
+    disabled
+    seclabel u:r:recovery:s0

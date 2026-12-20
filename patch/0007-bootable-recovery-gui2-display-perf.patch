@@ -1,0 +1,92 @@
+diff --git a/gui2/gui2_display.cpp b/gui2/gui2_display.cpp
+index a956112..efc653a 100644
+--- a/gui2/gui2_display.cpp
++++ b/gui2/gui2_display.cpp
+@@ -17,6 +17,7 @@ static uint64_t last_recording_sample_ms;
+ static std::vector<uint8_t> recording_shadow_buffer;
+ static int recording_shadow_width;
+ static int recording_shadow_height;
++static bool recording_shadow_ready;
+ 
+ static int display_dpi(int width) {
+   const int property_dpi = android::base::GetIntProperty("ro.sf.lcd_density", 0);
+@@ -40,8 +41,8 @@ static void submit_recording_frame(gui2_backend::screen_backend* screen, uint64_
+     return;
+   last_recording_sample_ms = monotonic_ms;
+ 
+-  if (recording_shadow_buffer.empty() || recording_shadow_width <= 0 ||
+-      recording_shadow_height <= 0)
++  if (!recording_shadow_ready || recording_shadow_buffer.empty() ||
++      recording_shadow_width <= 0 || recording_shadow_height <= 0)
+     return;
+ 
+   const int width = recording_shadow_width;
+@@ -86,6 +87,21 @@ static void flush_cb(lv_display_t* display, const lv_area_t* area, uint8_t* px_m
+ }
+ 
+ bool gui2_display_present(gui2_backend::screen_backend* screen, uint64_t monotonic_ms) {
++  const bool recording = (screen != nullptr && screen->is_recording());
++  if (recording) {
++    if (recording_shadow_buffer.empty() && recording_shadow_width > 0 &&
++        recording_shadow_height > 0) {
++      recording_shadow_buffer.assign(
++          static_cast<size_t>(recording_shadow_width) * recording_shadow_height * 4, 0);
++      recording_shadow_ready = false;
++      if (lv_obj_t* active = lv_screen_active()) lv_obj_invalidate(active);
++    }
++  } else if (!recording_shadow_buffer.empty()) {
++    recording_shadow_buffer.clear();
++    recording_shadow_buffer.shrink_to_fit();
++    recording_shadow_ready = false;
++  }
++
+   if (screen != nullptr && screen->is_screen_off()) {
+     submit_recording_frame(screen, monotonic_ms);
+     return false;
+@@ -96,6 +112,9 @@ bool gui2_display_present(gui2_backend::screen_backend* screen, uint64_t monoton
+   if (presented) {
+     gr_flip();
+     frame_dirty = false;
++    if (recording && !recording_shadow_buffer.empty()) {
++      recording_shadow_ready = true;
++    }
+   }
+ 
+   submit_recording_frame(screen, monotonic_ms);
+@@ -108,8 +127,10 @@ void gui2_display_deinit(void) {
+   frame_dirty = false;
+   last_recording_sample_ms = 0;
+   recording_shadow_buffer.clear();
++  recording_shadow_buffer.shrink_to_fit();
+   recording_shadow_width = 0;
+   recording_shadow_height = 0;
++  recording_shadow_ready = false;
+ }
+ 
+ lv_display_t* gui2_display_init(void) {
+@@ -134,9 +155,14 @@ lv_display_t* gui2_display_init(void) {
+   lv_display_set_color_format(display, LV_COLOR_FORMAT_XRGB8888);
+   lv_display_set_flush_cb(display, flush_cb);
+ 
+-  const int buffer_height = std::min(height, 480);
+-  const size_t buffer_size = static_cast<size_t>(width) * buffer_height * 4;
++  int buffer_height = height;
++  size_t buffer_size = static_cast<size_t>(width) * buffer_height * 4;
+   void* buffer = calloc(1, buffer_size);
++  if (!buffer && height > 480) {
++    buffer_height = 480;
++    buffer_size = static_cast<size_t>(width) * buffer_height * 4;
++    buffer = calloc(1, buffer_size);
++  }
+   if (!buffer) {
+     lv_display_delete(display);
+     return nullptr;
+@@ -146,6 +172,7 @@ lv_display_t* gui2_display_init(void) {
+   display_buffer = buffer;
+   recording_shadow_width = width;
+   recording_shadow_height = height;
+-  recording_shadow_buffer.assign(static_cast<size_t>(width) * height * 4, 0);
++  recording_shadow_buffer.clear();
++  recording_shadow_ready = false;
+   return display;
+ }

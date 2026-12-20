@@ -1,0 +1,143 @@
+diff --git a/MetadataCrypt.cpp b/MetadataCrypt.cpp
+index bc2e7ea..d3cf441 100644
+--- a/MetadataCrypt.cpp
++++ b/MetadataCrypt.cpp
+@@ -17,12 +17,15 @@
+ #include "MetadataCrypt.h"
+ #include "KeyBuffer.h"
+ 
++#include <cstdio>
+ #include <fstream>
++#include <sstream>
+ #include <string>
+ 
+ #include <fcntl.h>
+ #include <sys/param.h>
+ #include <sys/stat.h>
++#include <sys/sysmacros.h>
+ #include <sys/types.h>
+ 
+ #include <android-base/logging.h>
+@@ -146,6 +149,98 @@ static bool get_number_of_sectors(const std::string& real_blkdev, uint64_t* nr_s
+     return true;
+ }
+ 
++static bool setup_samsung_ddp_blk_dev(const std::string& blk_device, uint64_t* nr_sec,
++                                      std::string* out_blkdev) {
++    auto& dm = DeviceMapper::Instance();
++    if (dm.GetState("dyndata") != DmDeviceState::ACTIVE) {
++        return false;
++    }
++
++    std::vector<DeviceMapper::TargetInfo> targets;
++    if (!dm.GetTableInfo("dyndata", &targets) || targets.empty()) {
++        LOG(WARNING) << "Samsung DDP: dyndata is active but GetTableInfo failed";
++        return false;
++    }
++
++    // Match Samsung libddp.so PrepareDyndataVab: align base userdata size down to 4096 sectors (2 MiB).
++    uint64_t base_nr_sec = (*nr_sec) & ~0xfffULL;
++    if (base_nr_sec == 0) return false;
++
++    struct stat st;
++    std::string blk_dev_id;
++    if (stat(blk_device.c_str(), &st) == 0 && S_ISBLK(st.st_mode)) {
++        blk_dev_id = std::to_string(major(st.st_rdev)) + ":" + std::to_string(minor(st.st_rdev));
++    }
++
++    // Guard: if dyndata already starts with blk_device (already combined by libddp/fs_mgr), reuse it directly.
++    if (!blk_dev_id.empty() && std::string(targets[0].spec.target_type) == "linear" &&
++        targets[0].spec.length == base_nr_sec) {
++        std::istringstream first_iss(targets[0].data);
++        std::string first_dev;
++        uint64_t first_phys = 0;
++        if ((first_iss >> first_dev >> first_phys) && first_dev == blk_dev_id && first_phys == 0) {
++            std::string existing_path;
++            if (dm.GetDmDevicePathByName("dyndata", &existing_path)) {
++                uint64_t total = 0;
++                for (const auto& t : targets) total += t.spec.length;
++                *out_blkdev = existing_path;
++                *nr_sec = total & ~7ULL;
++                fprintf(stderr, "Samsung DDP: reusing already-combined dyndata %s (%llu sectors)\n",
++                        existing_path.c_str(), static_cast<unsigned long long>(*nr_sec));
++                return true;
++            }
++        }
++    }
++
++    DmTable ddp_table;
++    ddp_table.AddTarget(std::make_unique<DmTargetLinear>(0, base_nr_sec, blk_device, 0));
++
++    uint64_t cur_sector = base_nr_sec;
++    uint64_t dyndata_sectors = 0;
++    for (const auto& t : targets) {
++        if (std::string(t.spec.target_type) != "linear") {
++            LOG(WARNING) << "Samsung DDP: unsupported dyndata target type: " << t.spec.target_type;
++            return false;
++        }
++        std::istringstream iss(t.data);
++        std::string dev_str;
++        uint64_t phys_sector = 0;
++        if (!(iss >> dev_str >> phys_sector) || t.spec.length == 0) {
++            LOG(WARNING) << "Samsung DDP: failed to parse dyndata target data: " << t.data;
++            return false;
++        }
++        ddp_table.AddTarget(
++                std::make_unique<DmTargetLinear>(cur_sector, t.spec.length, dev_str, phys_sector));
++        cur_sector += t.spec.length;
++        dyndata_sectors += t.spec.length;
++    }
++
++    if (dyndata_sectors == 0) return false;
++
++    static const std::string kDmNameUserdataDdp = "userdata-ddp";
++    if (dm.GetState(kDmNameUserdataDdp) != DmDeviceState::INVALID) {
++        dm.DeleteDeviceIfExists(kDmNameUserdataDdp, 5s);
++    }
++
++    std::string ddp_blkdev;
++    if (!dm.CreateDevice(kDmNameUserdataDdp, ddp_table, &ddp_blkdev, 5s)) {
++        LOG(ERROR) << "Samsung DDP: failed to create " << kDmNameUserdataDdp;
++        fprintf(stderr, "Samsung DDP: failed to create %s\n", kDmNameUserdataDdp.c_str());
++        return false;
++    }
++
++    *out_blkdev = ddp_blkdev;
++    *nr_sec = cur_sector & ~7ULL;
++    LOG(INFO) << "Samsung DDP: combined " << blk_device << " (" << base_nr_sec
++              << " sectors) + dyndata (" << dyndata_sectors << " sectors) -> " << ddp_blkdev
++              << " (" << *nr_sec << " sectors)";
++    fprintf(stderr, "Samsung DDP: combined %s (%llu) + dyndata (%llu) -> %s (%llu sectors)\n",
++            blk_device.c_str(), static_cast<unsigned long long>(base_nr_sec),
++            static_cast<unsigned long long>(dyndata_sectors), ddp_blkdev.c_str(),
++            static_cast<unsigned long long>(*nr_sec));
++    return true;
++}
++
+ static bool create_crypto_blk_dev(const std::string& dm_name, const std::string& blk_device,
+                                   const KeyBuffer& key, const CryptoOptions& options,
+                                   std::string* crypto_blkdev, uint64_t* nr_sec, bool is_userdata) {
+@@ -154,6 +249,14 @@ static bool create_crypto_blk_dev(const std::string& dm_name, const std::string&
+     // sectors
+     *nr_sec &= ~7;
+ 
++    std::string effective_blk_device = blk_device;
++    if (is_userdata && dm_name == kDmNameUserdata) {
++        std::string ddp_blkdev;
++        if (setup_samsung_ddp_blk_dev(blk_device, nr_sec, &ddp_blkdev)) {
++            effective_blk_device = ddp_blkdev;
++        }
++    }
++
+     KeyBuffer module_key;
+     if (options.use_hw_wrapped_key) {
+         if (!exportWrappedStorageKey(key, &module_key)) {
+@@ -172,7 +275,7 @@ static bool create_crypto_blk_dev(const std::string& dm_name, const std::string&
+     std::string hex_key(hex_key_buffer.data(), hex_key_buffer.size());
+ 
+     auto target = std::make_unique<DmTargetDefaultKey>(0, *nr_sec, options.cipher.get_kernel_name(),
+-                                                       hex_key, blk_device, 0);
++                                                       hex_key, effective_blk_device, 0);
+     if (options.use_legacy_options_format) target->SetUseLegacyOptionsFormat();
+     if (options.set_dun) target->SetSetDun();
+     if (options.use_hw_wrapped_key) target->SetWrappedKeyV0();

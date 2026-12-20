@@ -1,0 +1,151 @@
+diff --git a/twrpminui/graphics.cpp b/twrpminui/graphics.cpp
+index 4ecaa02..9d5e9a7 100644
+--- a/twrpminui/graphics.cpp
++++ b/twrpminui/graphics.cpp
+@@ -621,6 +621,114 @@ static void raw_bgrx_to_rgbx(const uint8_t* source, uint8_t* destination,
+     }
+ }
+ 
++// Fast 16x16 tiled + 4x4 NEON transpose rotated blit for 32-bpp RIGHT (90) / LEFT (270).
++static inline uint32_t bgrx_to_target32(uint32_t pixel, bool swap_rb) {
++    if (swap_rb) {
++        return (pixel & 0x0000ff00U) |
++               ((pixel & 0x00ff0000U) >> 16) |
++               ((pixel & 0x000000ffU) << 16) |
++               0xff000000U;
++    }
++    return pixel | 0xff000000U;
++}
++
++#if defined(__aarch64__)
++static inline uint32x4_t load_convert_bgrx4(const uint32_t* p, bool swap_rb) {
++    const uint8x16_t raw = vld1q_u8(reinterpret_cast<const uint8_t*>(p));
++    uint8x16_t converted = raw;
++    if (swap_rb) {
++        static const uint8x16_t kBgrxToRgbx = {
++            2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15
++        };
++        converted = vqtbl1q_u8(raw, kBgrxToRgbx);
++    }
++    return vorrq_u32(vreinterpretq_u32_u8(converted), vdupq_n_u32(0xff000000U));
++}
++
++static inline void transpose_u32_4x4(uint32x4_t r0, uint32x4_t r1, uint32x4_t r2, uint32x4_t r3,
++                                     uint32x4_t* d0, uint32x4_t* d1, uint32x4_t* d2, uint32x4_t* d3) {
++    const uint32x4_t t0 = vtrn1q_u32(r0, r1);
++    const uint32x4_t t1 = vtrn2q_u32(r0, r1);
++    const uint32x4_t t2 = vtrn1q_u32(r2, r3);
++    const uint32x4_t t3 = vtrn2q_u32(r2, r3);
++    *d0 = vreinterpretq_u32_u64(vtrn1q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
++    *d1 = vreinterpretq_u32_u64(vtrn1q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
++    *d2 = vreinterpretq_u32_u64(vtrn2q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
++    *d3 = vreinterpretq_u32_u64(vtrn2q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
++}
++#endif
++
++static void blit_raw_sideways32(const uint8_t* src_bytes, int src_row_bytes,
++                                uint8_t* dst_bytes, int dst_row_bytes,
++                                int dst_width, int dst_height,
++                                int x0, int y0, int width, int height,
++                                bool rot_right, bool swap_rb) {
++    const uint32_t* src = reinterpret_cast<const uint32_t*>(src_bytes);
++    uint32_t* dst = reinterpret_cast<uint32_t*>(dst_bytes);
++    const int src_stride = src_row_bytes / 4;
++    const int dst_stride = dst_row_bytes / 4;
++    constexpr int kTile = 16;
++
++    for (int ty = 0; ty < height; ty += kTile) {
++        const int ty_end = std::min(ty + kTile, height);
++        for (int tx = 0; tx < width; tx += kTile) {
++            const int tx_end = std::min(tx + kTile, width);
++            int sy = ty;
++#if defined(__aarch64__)
++            for (; sy + 4 <= ty_end; sy += 4) {
++                const int px_base = rot_right ? (dst_width - 4 - (y0 + sy)) : (y0 + sy);
++                int sx = tx;
++                for (; sx + 4 <= tx_end; sx += 4) {
++                    const uint32_t* s0 = src + sy * src_stride + sx;
++                    const uint32_t* s1 = src + (sy + 1) * src_stride + sx;
++                    const uint32_t* s2 = src + (sy + 2) * src_stride + sx;
++                    const uint32_t* s3 = src + (sy + 3) * src_stride + sx;
++                    uint32x4_t d0, d1, d2, d3;
++                    if (rot_right) {
++                        transpose_u32_4x4(
++                            load_convert_bgrx4(s3, swap_rb), load_convert_bgrx4(s2, swap_rb),
++                            load_convert_bgrx4(s1, swap_rb), load_convert_bgrx4(s0, swap_rb),
++                            &d0, &d1, &d2, &d3);
++                        const int py0 = x0 + sx;
++                        vst1q_u32(dst + (py0 + 0) * dst_stride + px_base, d0);
++                        vst1q_u32(dst + (py0 + 1) * dst_stride + px_base, d1);
++                        vst1q_u32(dst + (py0 + 2) * dst_stride + px_base, d2);
++                        vst1q_u32(dst + (py0 + 3) * dst_stride + px_base, d3);
++                    } else {
++                        transpose_u32_4x4(
++                            load_convert_bgrx4(s0, swap_rb), load_convert_bgrx4(s1, swap_rb),
++                            load_convert_bgrx4(s2, swap_rb), load_convert_bgrx4(s3, swap_rb),
++                            &d0, &d1, &d2, &d3);
++                        const int py0 = dst_height - 1 - (x0 + sx);
++                        vst1q_u32(dst + (py0 - 0) * dst_stride + px_base, d0);
++                        vst1q_u32(dst + (py0 - 1) * dst_stride + px_base, d1);
++                        vst1q_u32(dst + (py0 - 2) * dst_stride + px_base, d2);
++                        vst1q_u32(dst + (py0 - 3) * dst_stride + px_base, d3);
++                    }
++                }
++                for (; sx < tx_end; ++sx) {
++                    const int py = rot_right ? (x0 + sx) : (dst_height - 1 - (x0 + sx));
++                    uint32_t* drow = dst + py * dst_stride;
++                    for (int r = 0; r < 4; ++r) {
++                        const int cur_sy = sy + r;
++                        const int px = rot_right ? (dst_width - 1 - (y0 + cur_sy)) : (y0 + cur_sy);
++                        drow[px] = bgrx_to_target32(src[cur_sy * src_stride + sx], swap_rb);
++                    }
++                }
++            }
++#endif
++            for (; sy < ty_end; ++sy) {
++                const int px = rot_right ? (dst_width - 1 - (y0 + sy)) : (y0 + sy);
++                const uint32_t* srow = src + sy * src_stride;
++                for (int sx = tx; sx < tx_end; ++sx) {
++                    const int py = rot_right ? (x0 + sx) : (dst_height - 1 - (x0 + sx));
++                    dst[py * dst_stride + px] = bgrx_to_target32(srow[sx], swap_rb);
++                }
++            }
++        }
++    }
++}
++
+ void gr_damage(int left, int top, int right, int bottom)
+ {
+     if (!gr_draw)
+@@ -774,6 +882,31 @@ int gr_blit_raw(const void* data, int width, int height, int row_bytes, int dx,
+         return 0;
+     }
+ 
++    if (sideways &&
++        (gr_target_format == GRPixelFormat::RGBA8888 ||
++         gr_target_format == GRPixelFormat::RGBX8888 ||
++         gr_target_format == GRPixelFormat::BGRA8888) &&
++        dx >= 0 && dy >= 0 && dx + width <= logical_width && dy + height <= logical_height &&
++        dx + inset_x >= 0 && dy + inset_y >= 0 &&
++        dx + inset_x + width <= gr_draw->height && dy + inset_y + height <= gr_draw->width &&
++        (row_bytes & 3) == 0 && (gr_draw->row_bytes & 3) == 0) {
++        const bool rot_right = gr_get_rotation() == GRRotation::RIGHT;
++        const bool swap_rb = gr_target_format != GRPixelFormat::BGRA8888;
++        const int x0 = dx + inset_x;
++        const int y0 = dy + inset_y;
++        blit_raw_sideways32(src, row_bytes, gr_draw->data(), gr_draw->row_bytes,
++                            gr_draw->width, gr_draw->height, x0, y0, width, height,
++                            rot_right, swap_rb);
++        if (rot_right) {
++            gr_damage(gr_draw->width - (y0 + height), x0,
++                      gr_draw->width - y0, x0 + width);
++        } else {
++            gr_damage(y0, gr_draw->height - (x0 + width),
++                      y0 + height, gr_draw->height - x0);
++        }
++        return 0;
++    }
++
+     // LVGL stores each source pixel as the four bytes B,G,R,X. Keep the
+     // conversion arithmetic outside the inner format switch. Apart from
+     // being cheaper, this makes the byte order of every supported mode

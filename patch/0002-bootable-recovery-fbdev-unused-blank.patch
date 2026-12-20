@@ -1,0 +1,12 @@
+diff --git a/twrpminui/graphics_fbdev.cpp b/twrpminui/graphics_fbdev.cpp
+index a8f4c8d..00e3f73 100644
+--- a/twrpminui/graphics_fbdev.cpp
++++ b/twrpminui/graphics_fbdev.cpp
+@@ -43,6 +43,7 @@ std::unique_ptr<GRSurfaceFbdev> GRSurfaceFbdev::Create(size_t width, size_t heig
+ 
+ // TWRP: brightness fallback and secondary brightness path (2948b6f3).
+ void MinuiBackendFbdev::Blank(bool blank) {
++    (void)blank;
+ #if defined(TW_NO_SCREEN_BLANK) && defined(TW_BRIGHTNESS_PATH) && defined(TW_MAX_BRIGHTNESS)
+     int fd;
+     char brightness[4];

@@ -1,0 +1,73 @@
+diff --git a/FsCrypt.cpp b/FsCrypt.cpp
+index 54dd91c..a58fd7c 100644
+--- a/FsCrypt.cpp
++++ b/FsCrypt.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include <dirent.h>
+ #include <errno.h>
++#include <stdio.h>
+ #include <fcntl.h>
+ #include <limits.h>
+ #include <sys/mount.h>
+@@ -346,12 +347,18 @@ static bool install_storage_key(const std::string& mountpoint, const EncryptionO
+     KeyBuffer ephemeral_wrapped_key;
+     if (options.use_hw_wrapped_key) {
+         if (!exportWrappedStorageKey(key, &ephemeral_wrapped_key)) {
++            fprintf(stderr, "install_storage_key: exportWrappedStorageKey failed\n");
+             LOG(ERROR) << "Failed to get ephemeral wrapped key";
+             return false;
+         }
+     }
+-    return installKey(mountpoint, options, options.use_hw_wrapped_key ? ephemeral_wrapped_key : key,
+-                      policy);
++    if (!installKey(mountpoint, options, options.use_hw_wrapped_key ? ephemeral_wrapped_key : key,
++                    policy)) {
++        fprintf(stderr, "install_storage_key: installKey failed (wrapped=%d, ver=%d, flags=0x%x)\n",
++                options.use_hw_wrapped_key ? 1 : 0, options.version, options.flags);
++        return false;
++    }
++    return true;
+ }
+ 
+ // Retrieve the options to use for encryption policies on adoptable storage.
+@@ -561,9 +568,9 @@ install:
+     // fscrypt_init_user0() can access it later.
+     if (!install_storage_key(DATA_MNT_POINT, s_data_options, device_key, &s_device_policy)) {
+         if (retry) {
+-            printf("Trying %s wrappedkey\n", options.use_hw_wrapped_key ? "without" : "with");
++            printf("Trying %s wrappedkey\n", s_data_options.use_hw_wrapped_key ? "without" : "with");
+             GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key =
+-                options.use_hw_wrapped_key = !options.use_hw_wrapped_key;
++                s_data_options.use_hw_wrapped_key = !s_data_options.use_hw_wrapped_key;
+             retry = false;
+             goto install;
+         }
+diff --git a/KeyUtil.cpp b/KeyUtil.cpp
+index 7cad609..470062c 100644
+--- a/KeyUtil.cpp
++++ b/KeyUtil.cpp
+@@ -21,7 +21,10 @@
+ #include <string>
+ #include <thread>
+ 
++#include <errno.h>
+ #include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
+ #include <linux/fscrypt.h>
+ #include <openssl/sha.h>
+ #include <sys/ioctl.h>
+@@ -183,6 +186,12 @@ bool installKey(const std::string& mountpoint, const EncryptionOptions& options,
+     }
+ 
+     if (ioctl(fd, FS_IOC_ADD_ENCRYPTION_KEY, arg) != 0) {
++        int saved_errno = errno;
++        fprintf(stderr, "installKey: FS_IOC_ADD_ENCRYPTION_KEY failed on %s: errno=%d (%s) raw_size=%u flags=0x%x\n",
++                mountpoint.c_str(), saved_errno, strerror(saved_errno),
++                static_cast<unsigned int>(arg->raw_size),
++                static_cast<unsigned int>(arg->__flags));
++        errno = saved_errno;
+         PLOG(ERROR) << "Failed to install fscrypt key to " << mountpoint;
+         return false;
+     }

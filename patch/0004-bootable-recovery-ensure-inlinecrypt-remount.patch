@@ -1,0 +1,19 @@
+diff --git a/partition.cpp b/partition.cpp
+index 4577528..19dd439 100755
+--- a/partition.cpp
++++ b/partition.cpp
+@@ -1470,6 +1470,14 @@ bool TWPartition::MountFilesystem(const bool display_error) {
+     return false;
+   }
+ 
++  if (mount_fs == "f2fs" && mount_options_.find("inlinecrypt") != std::string::npos) {
++    if (mount(actual_block_device_.c_str(), mount_point_.c_str(), mount_fs.c_str(),
++              flags | MS_REMOUNT, "inlinecrypt") != 0) {
++      LOGINFO("Failed to remount %s with inlinecrypt: %s\n",
++              mount_point_.c_str(), strerror(errno));
++    }
++  }
++
+   if (removable_) UpdateSize(display_error);
+ 
+   if (!symlink_mount_point_.empty()) {

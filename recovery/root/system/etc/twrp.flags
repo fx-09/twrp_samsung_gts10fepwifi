@@ -1,0 +1,19 @@
+# mount point       fstype  device                              device2                 flags
+# Physical partitions (SM-X620 / s5e8855)
+/boot               emmc    /dev/block/by-name/boot                                     flags=backup=1;slotselect;flashimg;display="Boot"
+/init_boot          emmc    /dev/block/by-name/init_boot                                flags=backup=1;slotselect;flashimg;display="Init Boot"
+/vendor_boot        emmc    /dev/block/by-name/vendor_boot                              flags=backup=1;slotselect;flashimg;display="Vendor Boot"
+/dtbo               emmc    /dev/block/by-name/dtbo                                     flags=backup=1;slotselect;flashimg;display="DTBO"
+/vbmeta             emmc    /dev/block/by-name/vbmeta                                   flags=backup=1;slotselect;flashimg;display="VBMeta"
+/vbmeta_system      emmc    /dev/block/by-name/vbmeta_system                            flags=backup=1;slotselect;flashimg;display="VBMeta System"
+/cache              ext4    /dev/block/by-name/cache                                    flags=backup=1;display="Cache"
+/efs                ext4    /dev/block/by-name/efs                                      flags=backup=1;display="EFS"
+/sec_efs            ext4    /dev/block/by-name/sec_efs                                  flags=backup=1;subpartitionof=/efs
+/cpefs              ext4    /dev/block/by-name/cpefs                                    flags=backup=1;subpartitionof=/efs
+/misc               emmc    /dev/block/by-name/misc
+/prism_image        emmc    /dev/block/by-name/prism                                    flags=backup=1;slotselect;flashimg;display="Prism Image"
+/optics_image       emmc    /dev/block/by-name/optics                                   flags=backup=1;slotselect;flashimg;display="Optics Image"
+
+# Removable storage
+/external_sd        auto    /dev/block/mmcblk0p1                /dev/block/mmcblk0      flags=display="MicroSD";storage;wipeingui;removable
+/usb-otg            auto    /dev/block/sde1                     /dev/block/sde          flags=display="USB-OTG";storage;wipeingui;removable

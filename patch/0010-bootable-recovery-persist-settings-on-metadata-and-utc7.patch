@@ -1,0 +1,96 @@
+diff --git a/data.cpp b/data.cpp
+index c22ec4e..0cfe26e 100644
+--- a/data.cpp
++++ b/data.cpp
+@@ -621,7 +621,7 @@ void DataManager::SetDefaultValues() {
+   persist_[TW_DISABLE_FREE_SPACE_VAR] = false;
+   persist_[TW_FORCE_DIGEST_CHECK_VAR] = false;
+   persist_[TW_USE_COMPRESSION_VAR] = false;
+-  persist_[TW_TIME_ZONE_VAR] = "CST6CDT,M3.2.0,M11.1.0";
++  persist_[TW_TIME_ZONE_VAR] = "THAIST-7";
+   persist_[TW_GUI_SORT_ORDER] = true;
+   persist_[TW_RM_RF_VAR] = false;
+   persist_[TW_SKIP_DIGEST_CHECK_VAR] = false;
+@@ -630,8 +630,8 @@ void DataManager::SetDefaultValues() {
+   persist_[TW_SDEXT_SIZE] = false;
+   persist_[TW_SWAP_SIZE] = false;
+   persist_[TW_SDPART_FILE_SYSTEM] = "ext3";
+-  persist_[TW_TIME_ZONE_GUISEL] = "CST6;CDT,M3.2.0,M11.1.0";
+-  persist_[TW_TIME_ZONE_GUIOFFSET] = false;
++  persist_[TW_TIME_ZONE_GUISEL] = "THAIST-7;THAIDT";
++  persist_[TW_TIME_ZONE_GUIOFFSET] = "0";
+   persist_[TW_TIME_ZONE_GUIDST] = false;
+   persist_[TW_AUTO_REFLASHTWRP_VAR] = false;
+ 
+diff --git a/gui2/gui2.cpp b/gui2/gui2.cpp
+index e885816..43eca82 100644
+--- a/gui2/gui2.cpp
++++ b/gui2/gui2.cpp
+@@ -5584,9 +5584,9 @@ static void show_timezone_page(page_transition transition) {
+   }
+ 
+   const std::string selected_zone =
+-      settings == nullptr ? timezone_values[5]
+-                          : settings->get_string("tw_time_zone_guisel", timezone_values[5]);
+-  pending_timezone_index = 5;
++      settings == nullptr ? timezone_values[18]
++                          : settings->get_string("tw_time_zone_guisel", timezone_values[18]);
++  pending_timezone_index = 18;
+   for (int i = 0; i < 24; ++i) {
+     if (selected_zone == timezone_values[i]) {
+       pending_timezone_index = i;
+@@ -5600,8 +5600,8 @@ static void show_timezone_page(page_transition transition) {
+                        bottom_reserved, transition);
+ 
+   const std::string current = settings == nullptr
+-                                  ? "CST6CDT,M3.2.0,M11.1.0"
+-                                  : settings->get_string("tw_time_zone", "CST6CDT,M3.2.0,M11.1.0");
++                                  ? "THAIST-7"
++                                  : settings->get_string("tw_time_zone", "THAIST-7");
+   std::string current_text = std::string(strings().current_timezone) + ": " + current;
+   gui2_pages::timezone_page_options options;
+   options.content = main_content;
+diff --git a/infomanager.cpp b/infomanager.cpp
+index b99277e..8bc41dd 100644
+--- a/infomanager.cpp
++++ b/infomanager.cpp
+@@ -17,6 +17,7 @@
+ */
+ 
+ #include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include <charconv>
+ #include <cstdio>
+@@ -132,6 +133,7 @@ int InfoManager::SaveValues() {
+ 
+   twPersistMount();
+   auto unmount = android::base::make_scope_guard([&] { twPersistUnMount(); });
++  if (!TWFunc::IsPathExists(std::string(TW_PERSIST_DIR))) mkdir(TW_PERSIST_DIR, 0777);
+   LOGINFO("InfoManager saving '%s'\n", file_.c_str());
+ 
+   // Serialize the whole file into one buffer, then write it in a single pass. The
+@@ -154,6 +156,8 @@ int InfoManager::SaveValues() {
+   std::unique_ptr<FILE, decltype(&fclose)> file(fopen(file_.c_str(), "wb"), fclose);
+   if (!file) return -1;
+   fwrite(out.data(), 1, out.size(), file.get());
++  fflush(file.get());
++  fsync(fileno(file.get()));
+   file.reset();  // flush + close before setting metadata, preserving original call order
+   tw_set_default_metadata(file_.c_str());
+   return 0;
+diff --git a/variables.h b/variables.h
+index e95e017..8df3d98 100755
+--- a/variables.h
++++ b/variables.h
+@@ -20,7 +20,9 @@
+ #define TW_MAIN_VERSION_STR       "3.7.1_16"
+ #define TW_VERSION_STR TW_MAIN_VERSION_STR TW_DEVICE_VERSION
+ 
+-#define TW_PERSIST_ROOT             "/mnt/vendor/persist"
++#ifndef TW_PERSIST_ROOT
++#define TW_PERSIST_ROOT             "/metadata"
++#endif
+ 
+ #define TW_PERSIST_DIR              TW_PERSIST_ROOT "/TWRP"
+ #define TW_SETTINGS_FILE            ".twrp_settings"

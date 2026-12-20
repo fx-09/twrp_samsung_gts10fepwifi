@@ -1,0 +1,8 @@
+on init
+    # unlink /efs > /mnt/vendor/efs
+    rm /efs
+    mkdir /efs
+    mkdir /sec_efs
+
+    # Cut charging battery path during recovery
+    write /sys/class/power_supply/battery/siop_level 0

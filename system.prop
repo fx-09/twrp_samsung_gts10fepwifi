@@ -1,0 +1,27 @@
+# Platform & Hardware
+ro.display.series=Samsung Tab S10 FE Plus
+ro.product.board=s5e8855
+ro.board.platform=erd8855
+ro.soc.manufacturer=Samsung
+ro.soc.model=s5e8855
+ro.sf.lcd_density=320
+
+# Storage & USB
+ro.boot.dynamic_partitions=true
+ro.boot.bootdevice=17100000.ufs
+sys.usb.controller=13200000.dwc3
+ro.recovery.usb.vid=18D1
+ro.recovery.usb.adb.pid=D001
+ro.recovery.usb.fastboot.pid=4EE0
+
+# Virtual A/B
+ro.build.ab_update=true
+ro.virtual_ab.enabled=true
+ro.virtual_ab.compression.enabled=true
+ro.virtual_ab.userspace.snapshots.enabled=true
+
+# Battery Property
+ro.charger.enable_suspend=1
+
+# ADB
+ro.adb.secure=0
